@@ -4,7 +4,7 @@
 #include <filesystem>
 #pragma comment(lib, "advapi32.lib")
 namespace soru {
-inline constexpr wchar_t kPolicy[] = L"SOFTWARE\\Policies\\SoruBrowser";
+inline constexpr wchar_t kPolicy[] = L"SOFTWARE\\SoruBrowser\\ManagedPolicies";
 inline constexpr wchar_t kSettings[] = L"SOFTWARE\\SoruBrowser";
 inline std::wstring ExecutableDirectory() {
   wchar_t p[32768]{}; DWORD n=GetModuleFileNameW(nullptr,p,32768);
