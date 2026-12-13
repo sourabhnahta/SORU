@@ -51,5 +51,11 @@ void SimpleApp::OnBeforeCommandLineProcessing(const CefString& process_type,
   // Do not replace a prepared image theme with a generated solid accent.
   if (!g_glass_prepared) context->SetChromeColorScheme(CEF_COLOR_VARIANT_TONAL_SPOT, color);''')
     s=replace(s,'url = "https://www.google.com";','url = "https://search.brave.com/";')
+    # CEF Views creates a bare window, not the full native Chrome tab strip.
+    # Use the official native Chrome window path for every startup.
+    s=replace(s,'cef_runtime_style_t runtime_style = CEF_RUNTIME_STYLE_DEFAULT;',
+              'cef_runtime_style_t runtime_style = CEF_RUNTIME_STYLE_CHROME;')
+    s=replace(s,'const bool use_views = !command_line->HasSwitch("use-native");',
+              'const bool use_views = false;')
     s=replace(s,'return CefSize(800, 600);','return CefSize(1200, 800);')
     app.write_text(s,encoding='utf-8')
