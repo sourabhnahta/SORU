@@ -5,10 +5,21 @@ WORK=ROOT/'work'; DIST=ROOT/'dist'
 BASE='https://cef-builds.spotifycdn.com/'
 UBOL='https://api.github.com/repos/uBlockOrigin/uBOL-home/releases?per_page=20'
 
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https": raise RuntimeError("Non-HTTPS redirect refused")
+        redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
+        if redirected and urllib.parse.urlsplit(req.full_url).netloc != urllib.parse.urlsplit(newurl).netloc:
+            redirected.remove_header('Authorization')
+        return redirected
+
 def request(url):
-    headers={'User-Agent':'SoruBrowser-build/1','Accept':'application/json' if 'api.github.com' in url else '*/*'}
-    if 'api.github.com' in url and os.getenv('GH_TOKEN'): headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
-    return urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=180)
+    parsed=urllib.parse.urlsplit(url)
+    if parsed.scheme!='https': raise RuntimeError('HTTPS download required')
+    api=parsed.hostname=='api.github.com'
+    headers={'User-Agent':'SoruBrowser-build/1','Accept':'application/json' if api else '*/*'}
+    if api and os.getenv('GH_TOKEN'): headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
+    return urllib.request.build_opener(SafeRedirect()).open(urllib.request.Request(url,headers=headers),timeout=180)
 def get_json(url):
     with request(url) as f: return json.load(f)
 def download(url,path,digest,algorithm='sha256'):
@@ -47,10 +58,26 @@ def safe_zip_extract(path,dest):
 def run(*args):
     print('+',*map(str,args),flush=True); subprocess.run(list(map(str,args)),check=True)
 
-def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('--generator',default='Visual Studio 17 2022'); ap.add_argument('--prepare-only',action='store_true'); args=ap.parse_args()
+def plan_inputs():
     WORK.mkdir(exist_ok=True); DIST.mkdir(exist_ok=True)
     v,f=cef_choice(get_json(BASE+'index.json')); r,a=ubol_choice(get_json(UBOL))
+    from oisd import generate
+    stats=generate(WORK/'oisd')
+    inputs={'cef':f['name'],'cef_sha1':f['sha1'],'ubol_sha256':a['digest'],
+            'oisd_rules_sha256':hashlib.sha256((WORK/'oisd'/'rules.json').read_bytes()).hexdigest(),
+            'commit':os.getenv('GITHUB_SHA','local'), 'release':os.getenv('SORU_AUTO_RELEASE','false'),
+            'attest':os.getenv('SORU_ATTEST','false')}
+    fingerprint=hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()
+    plan={'cef_version':v,'cef_file':f,'ubol_release':r,'ubol_asset':a,'oisd':stats,'fingerprint':fingerprint,'inputs':inputs}
+    (WORK/'plan.json').write_text(json.dumps(plan),encoding='utf-8')
+    return plan
+
+def main():
+    ap=argparse.ArgumentParser(); ap.add_argument('--generator',default='Visual Studio 17 2022'); ap.add_argument('--prepare-only',action='store_true'); ap.add_argument('--plan-only',action='store_true'); ap.add_argument('--use-plan',action='store_true'); args=ap.parse_args()
+    WORK.mkdir(exist_ok=True); DIST.mkdir(exist_ok=True)
+    plan=json.loads((WORK/'plan.json').read_text(encoding='utf-8')) if args.use_plan else plan_inputs()
+    if args.plan_only: return
+    v,f,r,a=(plan[k] for k in ('cef_version','cef_file','ubol_release','ubol_asset'))
     archive=WORK/f['name']; url=BASE+urllib.parse.quote(f['name'],safe='')
     download(url,archive,f['sha1'],'sha1')
     sdk=WORK/f['name'].removesuffix('.tar.bz2')
@@ -66,9 +93,9 @@ def main():
     manifests=list(ext.rglob('manifest.json')); manifests=[p for p in manifests if json.loads(p.read_text(encoding='utf-8')).get('manifest_version')==3]
     if len(manifests)!=1: raise RuntimeError('Unexpected uBOL extension layout')
     ext=manifests[0].parent
-    from oisd import generate
-    oisd=WORK/'oisd'; stats=generate(oisd)
-    meta={'cef':v['cef_version'],'chromium':v.get('chromium_version'),'cef_archive':f['name'],'cef_sha1':f['sha1'],'ubol':r['tag_name'],'ubol_sha256':a['digest'],'ubol_source':r.get('html_url'),'oisd':stats,'repository':os.getenv('GITHUB_REPOSITORY',''),'build_number':int(os.getenv('GITHUB_RUN_NUMBER','0')),'commit':os.getenv('GITHUB_SHA','local')}
+    oisd=WORK/'oisd'; stats=plan['oisd']
+    if hashlib.sha256((oisd/'rules.json').read_bytes()).hexdigest()!=plan['inputs']['oisd_rules_sha256']: raise RuntimeError('OISD plan mismatch')
+    meta={'fingerprint':plan['fingerprint'],'cef':v['cef_version'],'chromium':v.get('chromium_version'),'cef_archive':f['name'],'cef_sha1':f['sha1'],'ubol':r['tag_name'],'ubol_sha256':a['digest'],'ubol_source':r.get('html_url'),'oisd':stats,'repository':os.getenv('GITHUB_REPOSITORY',''),'build_number':int(os.getenv('GITHUB_RUN_NUMBER','0')),'commit':os.getenv('GITHUB_SHA','local')}
     (DIST/'build-info.json').write_text(json.dumps(meta,indent=2),encoding='utf-8')
     if args.prepare_only: return
     build=WORK/'build'; shutil.rmtree(build,ignore_errors=True)

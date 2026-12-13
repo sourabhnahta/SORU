@@ -4,7 +4,7 @@
 
 | Requirement | Preview status / test |
 |---|---|
-| CEF Beta + official sandbox | Build selects Beta only and refuses package without bootstrap EXE + DLL. Check chrome://sandbox and renderer sandbox on Windows. |
+| CEF Beta + official sandbox | Build selects Beta only and refuses package without bootstrap EXE + DLL. CI now checks live renderer token integrity and restrictions; still inspect chrome://sandbox and test other sandboxed processes on Windows. |
 | Always-dark Chrome-style UI + custom accent | CEF dark-mode API and force-dark-mode switch; native picker saves RGB per user. Test light/dark Windows settings, restart persistence, reset, native appearance overrides, menus, incognito and contrast; some upstream branding remains. No forced inversion of web content. |
 | Soru Glass | Locally generated Chrome theme PNGs + native loading attempt. Windows smoke verifies images and manifest, not visible application. Check empty tab strip, many tabs, active/inactive tab opacity, omnibox contrast, colour changes, DPI, maximize, restart, incognito, and CEF loading support. Static frosted effect, no actual live backdrop blur. |
 | Fixed Cloudflare Security DoH | Registry policy `secure` + endpoint; verify chrome://policy, net log and DNS leakage including DoH bootstrap, failed DNS, WebRTC and proxies. No user-facing provider selector intended; native settings may still expose read-only controls. |
@@ -21,7 +21,7 @@
 | Smart Loading | Single switch in external native settings window, default ON. Native NetworkPredictionOptions policy; custom hover and top-three warmup not implemented. Verify OFF disables native speculative traffic. |
 | Experimental performance | QUIC switch, GPU policy, native defaults; experimental Graphite/zero-copy/parallel download availability not certified. Do not disable GPU blocklist or sandbox. |
 | uBOL and OISD | Official uBOL package + separate no-JS DNR companion; verify load-extension, optimal mode host access, ruleset enablement, scriptlets, cosmetic filtering, toolbar and YouTube. No permanent ad-free guarantee. OISD list refreshes on builds, not independently on a running client. |
-| Updater | GitHub release asset digest, staged payload, prior payload retained. Test locked files, corrupt ZIP, interrupted install, repo spoof, repeated launch and downgrade compatibility. No independent signing or crash-health automatic rollback; launcher/updater not self-updating. |
+| Updater | GitHub asset digest; full-package staged swap, isolated startup trial rejects failing candidate, transaction recovery test in Windows CI, prior binaries retained. Test locked files, corrupt ZIP, interrupted install, repository spoof, repeated launch, real release-to-release upgrade and downgrade compatibility. Later browsing crashes are not auto-rolled back. No independent publisher signature. |
 | Telemetry | No custom collection. Chromium network requests and upstream service policies still need audit. |
 | Distribution | Portable only in preview; signed installer and Windows default browser registration pending. |
 

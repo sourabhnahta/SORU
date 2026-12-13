@@ -12,6 +12,15 @@ inline std::wstring ExecutableDirectory() {
   return std::filesystem::path(p).parent_path().wstring();
 }
 inline std::wstring ProfilePath() {
+  // Isolated updater startup trial: never open or migrate the real profile.
+  wchar_t trial[32768]{};
+  DWORD t=GetEnvironmentVariableW(L"SORU_TRIAL_PROFILE",trial,32768);
+  if(t && t<32768) {
+    std::filesystem::path path(trial);
+    if(!path.is_absolute()) return L"";
+    std::error_code ec; std::filesystem::create_directories(path,ec);
+    return ec?L"":path.wstring();
+  }
   wchar_t p[32768]{}; DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",p,32768);
   if (!n || n>=32768) return L"";
   auto dir=std::filesystem::path(p)/L"SoruBrowser"/L"Profile";
