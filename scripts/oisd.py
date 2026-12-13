@@ -1,5 +1,6 @@
 """Create a tiny declarative-only MV3 companion from OISD Small domains."""
 import hashlib,json,pathlib,re,urllib.request
+from network_retry import retry
 URL='https://small.oisd.nl/domainswild2'
 def parse(text):
     result=set()
@@ -14,7 +15,9 @@ def parse(text):
     return sorted(result)
 def generate(path):
     req=urllib.request.Request(URL,headers={'User-Agent':'SoruBrowser-build/1'})
-    with urllib.request.urlopen(req,timeout=90) as r: raw=r.read(20_000_000)
+    def fetch():
+        with urllib.request.urlopen(req,timeout=90) as r: return r.read(20_000_000)
+    raw=retry(fetch, 'OISD download')
     domains=parse(raw.decode('utf-8-sig'))
     path.mkdir(parents=True,exist_ok=True)
     # requestDomains matches a domain and subdomains. No JS or background worker.

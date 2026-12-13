@@ -1,5 +1,6 @@
 """Fetch official CEF beta and uBOL assets, build upstream sample with Soru patch."""
 import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tarfile, urllib.request, urllib.parse, zipfile
+from network_retry import retry
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 WORK=ROOT/'work'; DIST=ROOT/'dist'
 BASE='https://cef-builds.spotifycdn.com/'
@@ -21,15 +22,23 @@ def request(url):
     if api and os.getenv('GH_TOKEN'): headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
     return urllib.request.build_opener(SafeRedirect()).open(urllib.request.Request(url,headers=headers),timeout=180)
 def get_json(url):
-    with request(url) as f: return json.load(f)
+    def fetch():
+        with request(url) as f: return json.load(f)
+    return retry(fetch, 'Upstream metadata')
 def download(url,path,digest,algorithm='sha256'):
     path.parent.mkdir(parents=True,exist_ok=True)
-    temp=path.with_suffix(path.suffix+'.tmp'); h=hashlib.new(algorithm)
-    with request(url) as f, temp.open('wb') as out:
-        while chunk:=f.read(1024*1024): h.update(chunk); out.write(chunk)
-    if not digest or h.hexdigest().lower()!=digest.lower():
-        temp.unlink(missing_ok=True); raise RuntimeError('Checksum mismatch: '+url)
-    temp.replace(path)
+    temp=path.with_suffix(path.suffix+'.tmp')
+    def fetch():
+        h=hashlib.new(algorithm)
+        with request(url) as f, temp.open('wb') as out:
+            while chunk:=f.read(1024*1024): h.update(chunk); out.write(chunk)
+        if not digest or h.hexdigest().lower()!=digest.lower():
+            raise RuntimeError('Checksum mismatch: '+url)
+        temp.replace(path)
+    try:
+        retry(fetch, 'Upstream asset download')
+    finally:
+        temp.unlink(missing_ok=True)
 def cef_choice(index):
     candidates=[]
     for v in index['windows64']['versions']:
