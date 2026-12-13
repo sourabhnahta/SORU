@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Soru Runtime",
+  "version": "1.1.0",
+  "description": "Local inactive-tab cleanup and history expiry. No network access or user tracking.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "history"
+  ],
+  "background": {
+    "service_worker": "runtime.js"
+  },
+  "options_ui": {
+    "page": "about.html",
+    "open_in_tab": true
+  }
+}

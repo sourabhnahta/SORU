@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.21)
+project(SoruLauncher LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_executable(soru WIN32 launcher.cpp)
+set_target_properties(soru PROPERTIES OUTPUT_NAME "Soru Browser")
+add_executable(settings WIN32 settings.cpp)
+set_target_properties(settings PROPERTIES OUTPUT_NAME "Soru Settings")
+
+target_link_libraries(settings PRIVATE comdlg32)
