@@ -4,11 +4,39 @@ from build import cef_choice,ubol_choice,safe_zip_extract
 from oisd import parse
 from patch_cef import replace,patch
 class Tests(unittest.TestCase):
-    def test_beta_only(self):
-        def v(ver,channel):
-            return {'cef_version':ver,'channel':channel,'files':[{'name':f'cef_binary_{ver}_windows64'+('_beta' if channel=='beta' else '')+'.tar.bz2','type':'standard'}]}
-        self.assertEqual(cef_choice({'windows64':{'versions':[v('150.1.2','beta'),v('150.1.3','beta'),v('151.0.0','stable')]}})[0]['cef_version'],'150.1.3')
-        with self.assertRaises(RuntimeError):cef_choice({'windows64':{'versions':[v('151.0.0','stable')]}})
+    @staticmethod
+    def version(cef,chrome,channel,kind='standard'):
+        full=f'{cef}+g123abc+chromium-{chrome}'
+        return {'cef_version':full,'chromium_version':chrome,'channel':channel,'files':[{'name':f'cef_binary_{full}_windows64'+('_beta' if channel=='beta' else '')+'.tar.bz2','type':kind,'sha1':'a'*40}]}
+    def test_latest_across_channels(self):
+        v=self.version
+        def choose(*versions): return cef_choice({'windows64':{'versions':versions}})[0]
+        old=v('158.0.3','158.0.8127.18','beta')
+        stable=v('158.0.6','158.0.8127.89','stable')
+        beta=v('160.0.1','160.0.8200.1','beta')
+        self.assertEqual(choose(old,stable)['chromium_version'],'158.0.8127.89')
+        self.assertEqual(choose(stable,beta)['channel'],'beta')
+        self.assertEqual(choose(stable)['channel'],'stable')
+        self.assertEqual(choose(beta)['channel'],'beta')
+        self.assertEqual(choose(v('158.0.7','158.0.8127.9','beta'),stable)['channel'],'stable')
+        self.assertEqual(choose(v('158.0.6','158.0.8127.89','beta'),stable)['channel'],'stable')
+        self.assertEqual(choose(stable,v('160.0.1','160.0.8200.1','dev'))['channel'],'stable')
+        self.assertEqual(choose(stable,v('160.0.1','160.0.8200.1','beta','minimal'))['channel'],'stable')
+        with self.assertRaises(RuntimeError): choose(v('160.0.1','160.0.8200.1','dev'))
+    def test_downgrade_guard(self):
+        from build import ensure_not_older,guard_published_version
+        from unittest.mock import patch
+        ensure_not_older('158.0.8127.89','158.0.8127.18')
+        ensure_not_older('158.0.8127.89','158.0.8127.89')
+        with self.assertRaises(RuntimeError): ensure_not_older('158.0.8127.9','158.0.8127.89')
+        rel={'tag_name':'soru-beta-12','assets':[{'name':'build-info.json','browser_download_url':'https://github.com/owner/repo/releases/download/soru-beta-12/build-info.json'}]}
+        with patch('build.get_json',side_effect=[[rel],{'chromium':'160.0.8200.1'}]):
+            with self.assertRaises(RuntimeError): guard_published_version('158.0.8127.89','owner/repo')
+        with patch('build.get_json',return_value=[]): guard_published_version('158.0.8127.89','owner/repo')
+    def test_client_downgrade_guard_present(self):
+        s=(pathlib.Path(__file__).resolve().parents[1]/'scripts/update.ps1').read_text()
+        self.assertIn('[version]$next.chromium -lt [version]$current.chromium',s)
+        self.assertLess(s.index('Chromium downgrade rejected'),s.index('# Test candidate'))
     def test_ubol(self):
         a={'name':'uBOLite_2026.1210.1510.chromium.zip','digest':'sha256:'+'a'*64}
         self.assertEqual(ubol_choice([{'assets':[a]}])[1],a)
