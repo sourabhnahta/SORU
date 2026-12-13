@@ -1,4 +1,4 @@
-"""Fetch official CEF beta and uBOL assets, build upstream sample with Soru patch."""
+"""Fetch newest official CEF stable/beta and uBOL assets, build upstream sample with Soru patch."""
 import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tarfile, urllib.request, urllib.parse, zipfile
 from network_retry import retry
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -39,15 +39,55 @@ def download(url,path,digest,algorithm='sha256'):
         retry(fetch, 'Upstream asset download')
     finally:
         temp.unlink(missing_ok=True)
+def chromium_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', value):
+        raise ValueError('Invalid Chromium version: '+str(value))
+    return tuple(map(int,value.split('.')))
+
 def cef_choice(index):
     candidates=[]
     for v in index['windows64']['versions']:
+        cv=v.get('cef_version','')
+        match=re.fullmatch(r'(\d+\.\d+\.\d+)(?:\+g[0-9a-fA-F]+\+chromium-(\d+\.\d+\.\d+\.\d+))?',cv)
+        if not match: continue
+        chrome=v.get('chromium_version') or match.group(2)
+        try: key=chromium_version(chrome)
+        except ValueError: continue
+        if match.group(2) and match.group(2)!=chrome: continue
+        cef_key=tuple(map(int,match.group(1).split('.')))
+        if cef_key[0]!=key[0]: continue
         for f in v['files']:
-            name=f['name']; channel=v.get('channel',f.get('channel',''))
-            if (channel=='beta' or '_beta' in name) and f.get('type')=='standard' and re.fullmatch(r'cef_binary_[A-Za-z0-9.+_-]+_windows64(?:_beta)?\.tar\.bz2',name):
-                candidates.append((tuple(map(int,re.match(r'\d+\.\d+\.\d+',v['cef_version']).group().split('.'))),f.get('last_modified',''),v,f))
-    if not candidates: raise RuntimeError('No official Windows x64 beta standard build; refusing stable fallback.')
-    _,_,v,f=max(candidates,key=lambda x:(x[0],x[1])); return v,f
+            name=f.get('name','')
+            channel=v.get('channel') or f.get('channel') or ('beta' if name.endswith('_beta.tar.bz2') else 'stable')
+            if channel not in ('stable','beta'): continue
+            if f.get('type')!='standard' or name not in (f'cef_binary_{cv}_windows64.tar.bz2',f'cef_binary_{cv}_windows64_beta.tar.bz2'): continue
+            if not re.fullmatch(r'[a-fA-F0-9]{40}',f.get('sha1','')): continue
+            # Rank the whole Chromium version first; CEF patch second. Stable wins exact version ties.
+            candidates.append((key,cef_key,channel=='stable',f.get('last_modified',''),name,dict(v,chromium_version=chrome,channel=channel),f))
+    if not candidates: raise RuntimeError('No verifiable official Windows x64 stable/beta standard build.')
+    _,_,_,_,_,v,f=max(candidates,key=lambda x:x[:5]); return v,f
+
+def ensure_not_older(candidate, previous):
+    if chromium_version(candidate)<chromium_version(previous):
+        raise RuntimeError(f'Chromium downgrade refused: {candidate} < {previous}')
+
+def guard_published_version(candidate, repo):
+    # Check the newest published Soru release by run number, not GitHub's stable-only latest endpoint.
+    releases=[]; page=1
+    while True:
+        batch=get_json(f'https://api.github.com/repos/{repo}/releases?per_page=100&page={page}')
+        releases.extend(r for r in batch if not r.get('draft') and re.fullmatch(r'soru-beta-\d+',r.get('tag_name','')))
+        if len(batch)<100: break
+        page+=1
+    if not releases: return
+    release=max(releases,key=lambda r:int(r['tag_name'].split('-')[-1]))
+    assets=[a for a in release.get('assets',[]) if a.get('name')=='build-info.json']
+    if len(assets)!=1: raise RuntimeError('Published engine metadata missing; refusing unchecked downgrade')
+    url=assets[0].get('browser_download_url','')
+    if url!=f"https://github.com/{repo}/releases/download/{release['tag_name']}/build-info.json":
+        raise RuntimeError('Unexpected published metadata URL')
+    previous=get_json(url)
+    ensure_not_older(candidate,previous.get('chromium'))
 
 def ubol_choice(releases):
     for r in releases:
@@ -70,6 +110,9 @@ def run(*args):
 def plan_inputs():
     WORK.mkdir(exist_ok=True); DIST.mkdir(exist_ok=True)
     v,f=cef_choice(get_json(BASE+'index.json')); r,a=ubol_choice(get_json(UBOL))
+    print('Selected CEF:',v.get('cef_version'),'Chromium:',v.get('chromium_version'),'Channel:',v.get('channel'),flush=True)
+    if os.getenv('SORU_AUTO_RELEASE')=='true' and os.getenv('GITHUB_EVENT_NAME') not in ('pull_request','pull_request_target') and os.getenv('GITHUB_REPOSITORY'):
+        guard_published_version(v['chromium_version'],os.environ['GITHUB_REPOSITORY'])
     from oisd import generate
     stats=generate(WORK/'oisd')
     inputs={'cef':f['name'],'cef_sha1':f['sha1'],'ubol_sha256':a['digest'],
@@ -104,7 +147,7 @@ def main():
     ext=manifests[0].parent
     oisd=WORK/'oisd'; stats=plan['oisd']
     if hashlib.sha256((oisd/'rules.json').read_bytes()).hexdigest()!=plan['inputs']['oisd_rules_sha256']: raise RuntimeError('OISD plan mismatch')
-    meta={'fingerprint':plan['fingerprint'],'cef':v['cef_version'],'chromium':v.get('chromium_version'),'cef_archive':f['name'],'cef_sha1':f['sha1'],'ubol':r['tag_name'],'ubol_sha256':a['digest'],'ubol_source':r.get('html_url'),'oisd':stats,'repository':os.getenv('GITHUB_REPOSITORY',''),'build_number':int(os.getenv('GITHUB_RUN_NUMBER','0')),'commit':os.getenv('GITHUB_SHA','local')}
+    meta={'fingerprint':plan['fingerprint'],'cef':v['cef_version'],'chromium':v.get('chromium_version'),'cef_channel':v.get('channel'),'cef_archive':f['name'],'cef_sha1':f['sha1'],'ubol':r['tag_name'],'ubol_sha256':a['digest'],'ubol_source':r.get('html_url'),'oisd':stats,'repository':os.getenv('GITHUB_REPOSITORY',''),'build_number':int(os.getenv('GITHUB_RUN_NUMBER','0')),'commit':os.getenv('GITHUB_SHA','local')}
     (DIST/'build-info.json').write_text(json.dumps(meta,indent=2),encoding='utf-8')
     if args.prepare_only: return
     build=WORK/'build'; shutil.rmtree(build,ignore_errors=True)

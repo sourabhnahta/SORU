@@ -100,6 +100,9 @@ try {
     } finally {$zip.Dispose()}
     $candidate=Join-Path $new 'payload'; $next=Get-Content -Raw (Join-Path $candidate 'build-info.json')|ConvertFrom-Json
     if($next.repository -ne $repo -or [long]$next.build_number -ne [long]$p.number){throw 'Update identity mismatch'}
+    if(([string]$current.chromium) -notmatch '^\d+\.\d+\.\d+\.\d+$' -or ([string]$next.chromium) -notmatch '^\d+\.\d+\.\d+\.\d+$'){throw 'Invalid Chromium version metadata'}
+    if([version]$next.chromium -lt [version]$current.chromium){Set-Content $rejected $asset.digest;Remove-Item $pending,$archive -Force;Log-Error 'Chromium downgrade rejected; current browser retained.';exit 0}
+
     foreach($name in @('libcef.dll','cefsimple.exe','cefsimple.dll','extensions/ubol/manifest.json','extensions/oisd/manifest.json','extensions/runtime/manifest.json')){if(!(Test-Path (Join-Path $candidate $name))){throw 'Incomplete payload'}}
     foreach($name in $rootFiles){if(!(Test-Path (Join-Path $new $name))){throw 'Incomplete launcher update'}}
     # Test candidate before opening the real profile; a failed trial leaves old build untouched.
