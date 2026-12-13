@@ -54,7 +54,7 @@ jobs:
       - name: Validate package and configured policies
         if: steps.preflight.outputs.needed == 'true'
         run: python scripts/validate_package.py
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: steps.preflight.outputs.needed == 'true'
         with:
           name: Soru-Browser-Windows-x64
@@ -65,7 +65,7 @@ jobs:
             dist/sandbox-report.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: steps.preflight.outputs.needed == 'true' && github.event_name != 'pull_request'
         with:
           name: Soru-Build-State
