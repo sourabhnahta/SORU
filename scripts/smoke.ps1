@@ -20,7 +20,7 @@ try {
   $themeManifest=Get-Content -Raw (Join-Path $theme.FullName 'manifest.json') | ConvertFrom-Json
   if($themeManifest.name -ne 'Soru Glass'){throw 'Unexpected theme manifest'}
   foreach($image in @('frame.png','toolbar.png','tab.png')){if(!(Test-Path (Join-Path $theme.FullName $image))){throw "Missing glass image: $image"}}
-  $policy=Get-ItemProperty 'HKCU:\Software\Policies\SoruBrowser'
+  $policy=Get-ItemProperty 'HKCU:\Software\SoruBrowser\ManagedPolicies'
   if($policy.DnsOverHttpsMode -ne 'secure' -or $policy.DnsOverHttpsTemplates -ne 'https://security.cloudflare-dns.com/dns-query' -or $policy.BlockThirdPartyCookies -ne 1 -or $policy.DefaultSearchProviderName -ne 'Brave Search' -or $policy.HttpsOnlyMode -ne 'force_enabled'){throw 'Soru privacy policy configuration missing'}
   $procs=@(Get-Process cefsimple -ErrorAction Stop)
   $metrics=@{startup_child_detect_ms=$startupMs;process_count=$procs.Count;working_set_sum_bytes=($procs|Measure-Object WorkingSet64 -Sum).Sum;cpu_seconds_sum=($procs|Measure-Object CPU -Sum).Sum;note='Basic startup sample only; not a controlled browsing benchmark. Registry checked, not policy enforcement.'}
