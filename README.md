@@ -2,7 +2,7 @@
 
 **Performance-first. Curated defaults. Minimal maintenance.**
 
-Windows x64 C++ browser preview using official CEF Beta Chromium and its native Chrome-style Views UI. No Chromium fork, no Electron, no custom JavaScript engine. Always-dark browser UI with user-selectable accent (blue default), Brave Search, Cloudflare Security DoH, persistent native caches, and a bundled uBlock Origin Lite + OISD Small declarative companion.
+Windows x64 C++ browser preview using the newest official CEF Stable or Beta Chromium and its native Chrome-style Views UI. No Chromium fork, no Electron, no custom JavaScript engine. Always-dark browser UI with user-selectable accent (blue default), Brave Search, Cloudflare Security DoH, persistent native caches, and a bundled uBlock Origin Lite + OISD Small declarative companion.
 
 ## First GitHub build
 
@@ -12,7 +12,7 @@ Windows x64 C++ browser preview using official CEF Beta Chromium and its native 
 4. Open the successful run and download the `Soru-Browser-Windows-x64` artifact, then extract its inner `Soru-Browser-Windows-x64.zip`. Launch `Soru Browser.exe`.
 5. Inspect the Windows validation checklist before public distribution. After testing, optionally set repository variable `SORU_AUTO_RELEASE` to `true` under Settings → Secrets and variables → Actions → Variables. This enables automated prereleases after the basic smoke test. It is deliberately off by default. No release signing credentials are included.
 
-The workflow checks upstream every six hours. It fetches official Beta-only CEF SDKs, verifies published SHA-1, verifies official uBOL release SHA-256, regenerates declarative OISD rules, patches the official sample, compiles with the official sandbox bootstrap and packages a portable binary. No stable fallback or unsandboxed fallback. Builds fail if upstream patch anchors change. GitHub public scheduled workflows can be disabled after 60 days of repository inactivity; maintainers must monitor Actions. Scheduled runs compare a fingerprint of the source revision, CEF/uBOL package digests, normalized OISD rules and release configuration against a prior successful run. They skip unchanged inputs while that state artifact is available. Manual and PR builds always compile.
+The workflow checks upstream every six hours. It selects the newest full Chromium version across official Stable and Beta Windows x64 standard SDKs, verifies published SHA-1, verifies official uBOL release SHA-256, regenerates declarative OISD rules, patches the official sample, compiles with the official sandbox bootstrap and packages a portable binary. No unsandboxed fallback. Stable wins exact version ties; publication and the updated client reject Chromium downgrades. Builds fail if upstream patch anchors change. GitHub public scheduled workflows can be disabled after 60 days of repository inactivity; maintainers must monitor Actions. Scheduled runs compare a fingerprint of the source revision, CEF/uBOL package digests, normalized OISD rules and release configuration against a prior successful run. They skip unchanged inputs while that state artifact is available. Manual and PR builds always compile.
 
 ## Soru Glass appearance
 
