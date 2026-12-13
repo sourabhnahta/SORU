@@ -3,54 +3,121 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+  pull_request:
+    branches: [main, master]
   schedule:
     - cron: '23 1,7,13,19 * * *'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: soru-beta-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
     runs-on: windows-2022
+    outputs:
+      needed: ${{ steps.preflight.outputs.needed }}
+    env:
+      SORU_AUTO_RELEASE: ${{ vars.SORU_AUTO_RELEASE }}
+      SORU_ATTEST: required-for-release
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Offline unit tests
         run: python -m unittest discover -s tests -v
-      - name: Build current CEF Beta and ad blockers
+      - name: Windows interrupted-update recovery test
+        shell: pwsh
+        run: ./scripts/test-updater.ps1
+      - name: Resolve upstream inputs and skip unchanged schedules
+        id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/build.py
-      - name: Basic Windows startup smoke test
+        run: python scripts/preflight.py
+      - name: Build current CEF Beta and ad blockers
+        if: steps.preflight.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/build.py --use-plan
+      - name: Windows startup and renderer sandbox token gate
+        if: steps.preflight.outputs.needed == 'true'
         shell: pwsh
         run: ./scripts/smoke.ps1
-      - uses: actions/upload-artifact@v4
+      - name: Compare startup samples (informational)
+        if: steps.preflight.outputs.needed == 'true'
+        run: python scripts/compare_metrics.py
+      - name: Validate package and configured policies
+        if: steps.preflight.outputs.needed == 'true'
+        run: python scripts/validate_package.py
+      - uses: actions/upload-artifact@v6
+        if: steps.preflight.outputs.needed == 'true'
         with:
           name: Soru-Browser-Windows-x64
           path: |
             dist/Soru-Browser-Windows-x64.zip
             dist/build-info.json
+            dist/smoke-metrics.json
+            dist/sandbox-report.json
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v6
+        if: steps.preflight.outputs.needed == 'true' && github.event_name != 'pull_request'
+        with:
+          name: Soru-Build-State
+          path: |
+            dist/build-info.json
+            dist/smoke-metrics.json
+            dist/sandbox-report.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Test artifact download on pull requests
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v7
+        with:
+          name: Soru-Browser-Windows-x64
+          path: artifact-check
+      - name: Verify downloaded ZIP
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $a = (Get-FileHash dist/Soru-Browser-Windows-x64.zip).Hash
+          $b = (Get-FileHash artifact-check/Soru-Browser-Windows-x64.zip).Hash
+          if ($a -ne $b) { throw "Artifact hash mismatch" }
   release:
     needs: build
-    if: github.ref_name == github.event.repository.default_branch && vars.SORU_AUTO_RELEASE == 'true'
+    if: needs.build.outputs.needed == 'true' && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.SORU_AUTO_RELEASE == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: Soru-Browser-Windows-x64
           path: release
+      - name: Required signed build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/Soru-Browser-Windows-x64.zip
+      - name: Verify official build provenance before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh attestation verify release/Soru-Browser-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml"; then exit 0; fi
+            sleep 10
+          done
+          exit 1
       - name: Publish opt-in beta release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
           sha256sum Soru-Browser-Windows-x64.zip > SHA256SUMS.txt
-          gh release create "soru-beta-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Soru Browser Beta ${GITHUB_RUN_NUMBER}" --notes "Automated CEF Beta preview; see build-info.json. Basic launch smoke test only. Not a production security certification." Soru-Browser-Windows-x64.zip build-info.json SHA256SUMS.txt
+          gh release create "soru-beta-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Soru Browser Beta ${GITHUB_RUN_NUMBER}" --notes "Automated CEF Beta preview; see build-info.json and smoke-metrics.json. Startup, renderer token and package checks passed; live privacy validation remains. Not a production security certification." Soru-Browser-Windows-x64.zip build-info.json smoke-metrics.json sandbox-report.json SHA256SUMS.txt

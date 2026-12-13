@@ -1,0 +1,77 @@
+name: Soru dependency auto-merge
+on:
+  workflow_run:
+    workflows: [Soru Windows Beta]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+jobs:
+  merge-tested-update:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never check out or execute pull-request code in this privileged workflow.
+      - name: Merge only tested official action version changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess
+          from urllib.parse import quote
+          def api(path, *args):
+              return json.loads(subprocess.check_output(['gh', 'api', path, *args], text=True))
+          def stop(reason):
+              print(reason)
+              raise SystemExit(0)
+          repo = os.environ['GITHUB_REPOSITORY']
+          root = 'repos/' + repo
+          event = json.load(open(os.environ['GITHUB_EVENT_PATH']))
+          run = event['workflow_run']
+          if (run.get('head_repository') or {}).get('full_name') != repo:
+              stop('Not a same-repository update')
+          if run.get('path', '').split('@')[0] != '.github/workflows/build.yml':
+              stop('Not the expected build workflow')
+          sha = run['head_sha']
+          if not re.fullmatch(r'[0-9a-f]{40}', sha):
+              stop('Invalid commit')
+          jobs = api(f'{root}/actions/runs/{run["id"]}/jobs?filter=latest&per_page=100')['jobs']
+          if not any(j['name'] == 'build' and j['conclusion'] == 'success' for j in jobs):
+              stop('Windows build did not pass')
+          owner = repo.split('/')[0]
+          query = quote(owner + ':' + run['head_branch'], safe='')
+          prs = api(f'{root}/pulls?state=open&head={query}&per_page=100')
+          default = event['repository']['default_branch']
+          eligible = [p for p in prs if p['user']['login'] == 'dependabot[bot]' and p['head']['sha'] == sha and p['head']['repo']['full_name'] == repo and p['base']['ref'] == default and not p['draft']]
+          if len(eligible) != 1:
+              stop('No unique current Dependabot PR for tested commit')
+          pr = eligible[0]
+          number = pr['number']
+          # Require that the tested branch contains the current default branch.
+          base = api(f'{root}/branches/{quote(default, safe="")}')['commit']['sha']
+          comparison = api(f'{root}/compare/{base}...{sha}')
+          if comparison['behind_by'] != 0:
+              stop('Base branch changed; wait for Dependabot rebase and retest')
+          files = api(f'{root}/pulls/{number}/files?per_page=100')
+          if len(files) != 1 or files[0]['filename'] != '.github/workflows/build.yml' or files[0]['status'] != 'modified':
+              stop('Other changes require review')
+          def contents(ref):
+              item = api(f'{root}/contents/.github/workflows/build.yml?ref={ref}')
+              return base64.b64decode(item['content']).decode('utf-8')
+          before, after = contents(base), contents(sha)
+          # Only version references of the approved official GitHub actions may change.
+          pattern = re.compile(r'(?m)^([ \t]*(?:- )?uses: actions/(?:checkout|setup-python|upload-artifact|download-artifact|attest)@)(v\d+(?:\.\d+){0,2})([ \t]*)$')
+          def normalized(text):
+              return pattern.sub(r'\g<1>VERSION\g<3>', text)
+          if before == after or normalized(before) != normalized(after):
+              stop('Non-version change or unsupported ref; manual review required')
+          if api(f'{root}/branches/{quote(default, safe="")}')['commit']['sha'] != base:
+              stop('Base changed during checks')
+          result = api(f'{root}/pulls/{number}/merge', '-X', 'PUT', '-f', f'sha={sha}', '-f', 'merge_method=squash')
+          if not result.get('merged'):
+              raise SystemExit('Merge denied: ' + result.get('message', 'unknown'))
+          print(f'Merged tested dependency update #{number}. Next scheduled build will use it.')
+          PY
