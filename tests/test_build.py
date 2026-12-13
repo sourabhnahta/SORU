@@ -25,7 +25,7 @@ class Tests(unittest.TestCase):
             root=pathlib.Path(d); sample=root/'tests'/'cefsimple'; sample.mkdir(parents=True)
             (sample/'cefsimple_win.cc').write_text('#include <windows.h>\n  if (!sandbox_info) {\n    settings.no_sandbox = true;\n  }')
             (sample/'simple_app.h').write_text('  void OnContextInitialized() override;')
-            (sample/'simple_app.cc').write_text('#include <string>\nSimpleApp::SimpleApp() = default;\n  CEF_REQUIRE_UI_THREAD();\nurl = "https://www.google.com";\nreturn CefSize(800, 600);')
+            (sample/'simple_app.cc').write_text('#include <string>\nSimpleApp::SimpleApp() = default;\n  CEF_REQUIRE_UI_THREAD();\nurl = "https://www.google.com";\nreturn CefSize(800, 600);\ncef_runtime_style_t runtime_style = CEF_RUNTIME_STYLE_DEFAULT;\nconst bool use_views = !command_line->HasSwitch("use-native");')
             patch(root)
             app=(sample/'simple_app.cc').read_text()
             self.assertIn('AppendSwitch("force-dark-mode")',app)
@@ -36,6 +36,9 @@ class Tests(unittest.TestCase):
             self.assertIn('soru::glass::Prepare()',app)
             self.assertIn('if (!g_glass_prepared)',app)
             self.assertTrue((sample/'soru_glass.h').exists())
+            self.assertIn('cef_runtime_style_t runtime_style = CEF_RUNTIME_STYLE_CHROME;', app)
+            self.assertIn('const bool use_views = false;', app)
+            self.assertNotIn('const bool use_views = !command_line', app)
     def test_glass_manifest(self):
         import re,json
         src=(pathlib.Path(__file__).resolve().parents[1]/'src/soru_glass.h').read_text()
@@ -67,6 +70,13 @@ class Tests(unittest.TestCase):
         manifest=json.loads((root/'src/runtime/manifest.json').read_text())
         self.assertIn('history',manifest['permissions'])
         self.assertIn('Made by Sourabh Nahta 🪷',(root/'src/runtime/about.html').read_text(encoding='utf-8'))
+    def test_newtab_override(self):
+        import json
+        root=pathlib.Path(__file__).resolve().parents[1]/'src/runtime'
+        manifest=json.loads((root/'manifest.json').read_text())
+        self.assertEqual(manifest['chrome_url_overrides']['newtab'],'newtab.html')
+        self.assertIn('src="newtab.js"',(root/'newtab.html').read_text())
+        self.assertIn('window.location.replace("https://search.brave.com/")',(root/'newtab.js').read_text())
     def test_zip_escape(self):
         with tempfile.TemporaryDirectory() as d:
             path=pathlib.Path(d)/'bad.zip'
